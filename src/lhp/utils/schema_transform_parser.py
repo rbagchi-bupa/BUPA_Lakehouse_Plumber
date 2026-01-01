@@ -27,17 +27,28 @@ class SchemaTransformParser:
     def __init__(self):
         """Initialize the schema transform parser."""
         self.yaml_parser = YAMLParser()
+        
+        # Pattern component for column names: either quoted or standard identifier
+        # Quoted: "any characters except quotes"
+        # Unquoted: standard identifier (letter/underscore followed by alphanumeric/underscore)
+        col_pattern = r'(?:"([^"]+)"|([a-zA-Z_][a-zA-Z0-9_]*))'
+        
         # Regex pattern for arrow syntax: "old -> new: TYPE" or variations
+        # Supports both quoted and unquoted column names
         self.arrow_pattern = re.compile(
-            r'^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*->\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*(?::\s*(.+?))?\s*$'
+            rf'^\s*{col_pattern}\s*->\s*{col_pattern}\s*(?::\s*(.+?))?\s*$'
         )
+        
         # Regex pattern for type cast only: "col: TYPE"
+        # Supports both quoted and unquoted column names
         self.cast_pattern = re.compile(
-            r'^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*:\s*(.+?)\s*$'
+            rf'^\s*{col_pattern}\s*:\s*(.+?)\s*$'
         )
+        
         # Regex pattern for pass-through: "col"
+        # Supports both quoted and unquoted column names
         self.passthrough_pattern = re.compile(
-            r'^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*$'
+            rf'^\s*{col_pattern}\s*$'
         )
     
     def parse_file(self, file_path: Path) -> Dict[str, Any]:
@@ -218,6 +229,8 @@ class SchemaTransformParser:
         source_columns_seen: set[str] = set()
         target_columns_seen: set[str] = set()
         
+        ###### Parse Each Column Definition ####
+        ######
         for col_def in columns:
             if not isinstance(col_def, str):
                 raise ValueError(f"Invalid column definition: {col_def}. Must be a string.")
@@ -225,9 +238,10 @@ class SchemaTransformParser:
             # Try to match arrow syntax (rename + optional cast)
             arrow_match = self.arrow_pattern.match(col_def)
             if arrow_match:
-                source_col = arrow_match.group(1)
-                target_col = arrow_match.group(2)
-                col_type = arrow_match.group(3)  # May be None
+                # Extract source and target column names (handle quoted vs unquoted)
+                source_col = arrow_match.group(1) or arrow_match.group(2)  # group(1) = quoted, group(2) = unquoted
+                target_col = arrow_match.group(3) or arrow_match.group(4)  # group(3) = quoted, group(4) = unquoted
+                col_type = arrow_match.group(5)  # May be None
                 
                 # Check for duplicate source column
                 if source_col in source_columns_seen:
@@ -257,8 +271,9 @@ class SchemaTransformParser:
             # Try to match cast-only syntax
             cast_match = self.cast_pattern.match(col_def)
             if cast_match:
-                col_name = cast_match.group(1)
-                col_type = cast_match.group(2)
+                # Extract column name (handle quoted vs unquoted)
+                col_name = cast_match.group(1) or cast_match.group(2)
+                col_type = cast_match.group(3)
                 
                 # Check if this column already has a type cast defined
                 if col_name in type_casting:
@@ -284,7 +299,8 @@ class SchemaTransformParser:
             # Try to match pass-through syntax
             passthrough_match = self.passthrough_pattern.match(col_def)
             if passthrough_match:
-                col_name = passthrough_match.group(1)
+                # Extract column name (handle quoted vs unquoted)
+                col_name = passthrough_match.group(1) or passthrough_match.group(2)
                 
                 # Pass-through columns are allowed (enforcement will be validated at action level)
                 # Check for duplicate
@@ -298,9 +314,10 @@ class SchemaTransformParser:
             # If no pattern matched, it's invalid syntax
             raise ValueError(
                 f"Invalid arrow format syntax: '{col_def}'. "
-                "Expected formats: 'old -> new: TYPE', 'old -> new', 'col: TYPE', or 'col' (pass-through)."
+                "Expected formats: '\"old col\" -> new_col: TYPE', 'old -> new', 'col: TYPE', or 'col' (pass-through). "
+                "Use double quotes for column names with spaces or special characters."
             )
-        
+        #######
         return {
             "column_mapping": column_mapping,
             "type_casting": type_casting,
